@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>剧场灯光 · 手动接管 / 交回演练台</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>🎭 剧场灯光演练台</h1>
+      <p class="subtitle">逐灯录入自动指令、接管与交回 · 时刻/时长为整数毫秒 · 拖动时间轴核对每盏灯的实际亮度</p>
+    </div>
+    <div class="top-actions">
+      <button id="btn-example" type="button" class="btn">载入示例</button>
+      <button id="btn-add-light" type="button" class="btn btn-primary">＋ 添加灯具</button>
+      <button id="btn-clear" type="button" class="btn btn-ghost">清空全部</button>
+    </div>
+  </header>
+
+  <section class="timeline-dock" aria-label="演练时间轴">
+    <div class="time-row">
+      <button id="btn-play" type="button" class="btn btn-play" aria-pressed="false">▶ 播放</button>
+      <label class="speed-label">速度
+        <select id="play-speed" aria-label="播放速度">
+          <option value="0.5">0.5×</option>
+          <option value="1" selected>1×</option>
+          <option value="2">2×</option>
+          <option value="4">4×</option>
+        </select>
+      </label>
+      <label class="time-input-label">时刻
+        <input id="time-input" type="number" min="0" step="1" value="0" inputmode="numeric"
+               aria-label="精确时刻（毫秒）">
+        <span class="ms">ms</span>
+      </label>
+      <output id="time-display" class="time-display" aria-live="off">0 ms</output>
+      <div class="slider-wrap">
+        <input id="time-slider" type="range" min="0" max="10000" step="1" value="0"
+               aria-label="拖动查看各灯实际亮度（毫秒）">
+      </div>
+    </div>
+    <p class="dock-hint">拖动滑块、在数字框输入精确时刻，或直接点击曲线图，均可查询；往返拖到同一时刻结果完全一致。</p>
+  </section>
+
+  <main class="container">
+    <div id="global-errors" class="global-errors" hidden></div>
+    <div id="lights-grid" class="lights-grid" data-testid="lights-grid"></div>
+    <div id="empty-state" class="empty-state" hidden>
+      <p>还没有灯具。点击右上角「＋ 添加灯具」开始录入，或「载入示例」直接演练。</p>
+    </div>
+
+    <section class="walkthrough-panel" aria-labelledby="wt-title">
+      <h2 id="wt-title">示例演算脚本（交回中自动灯光变化 ＋ 再次接管）</h2>
+      <p class="wt-sub">点击任意一行跳转到对应时刻；「引擎实测」列由页面实时计算，可与手算预期对照。</p>
+      <div class="table-scroll">
+        <table class="walkthrough-table" data-testid="walkthrough-table">
+          <thead>
+            <tr><th>时刻</th><th>演算说明（以「面光 A」为例）</th><th>预期实际亮度</th><th>引擎实测</th><th>核对</th></tr>
+          </thead>
+          <tbody id="walkthrough-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <details class="rules-panel">
+      <summary>演算规则与语义约定（展开查看）</summary>
+      <ul>
+        <li>每盏灯从 <b>0%</b> 起步；时刻 <code>t ≥ 0</code> 为整数毫秒，渐变时长为 <code>&gt; 0</code> 的整数毫秒，目标亮度范围 <b>0～100%</b>。</li>
+        <li>每盏灯在同一时刻最多有 <b>一条自动指令</b> 和 <b>一条手动动作</b>（两者可共存于同一时刻）。</li>
+        <li>自动指令从「当时的自动亮度」开始线性渐变；被更新的指令打断时，从当前插值继续。手动控制期间自动灯光照常运行。</li>
+        <li>接管在任何状态下都可发起：从「当时的实际亮度」线性渐变到目标亮度，之后保持。</li>
+        <li>交回只能在<b>直接手动控制状态</b>（接管之后、发起交回之前，含手动渐变与保持阶段）发起。交回期间：
+          <code>实际(t) = (1−p)·交回起点实际亮度 + p·自动亮度(t)</code>，<code>p=(t−t₀)/时长</code>；
+          注意混合的是<b>每个时刻变化中的自动亮度</b>。p=1 后完全恢复自动。</li>
+        <li>交回途中可以再次接管：交回立即终止，新渐变从该时刻的实际亮度（混合曲线的当前值）起步。</li>
+        <li>交回进行中不能重复发起交回；如需重新交回，请先再次接管。没有接管记录的交回会被判定为非法并提示。</li>
+        <li>时间线是录入数据的纯函数，不依赖拖动方向或历史，因此往返拖动结果一致；录入顺序也不影响结果（内部按时刻排序）。</li>
+      </ul>
+    </details>
+
+    <footer class="page-footer">
+      <span>Flask ＋ 原生 JS · 引擎：<code>engine.py</code> / <code>static/timeline.js</code>（同一套规则的两端实现）</span>
+      <span><a href="/api/example">/api/example</a> · <code>POST /api/simulate</code> · <code>POST /api/brightness</code></span>
+    </footer>
+  </main>
+
+  <script>window.__EXAMPLE__ = {{ example | tojson }};</script>
+  <script src="{{ url_for('static', filename='timeline.js') }}"></script>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
